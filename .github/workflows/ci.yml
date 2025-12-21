@@ -1,0 +1,39 @@
+name: CI Check
+
+# Блок 'on' говорит, КОГДА запускать проверку
+on:
+  pull_request:
+    branches:
+      - main  # Срабатывает, когда ты хочешь слить код в ветку main
+
+# Блок 'jobs' описывает, ЧТО делать
+jobs:
+  check-code:
+    # Важно: это запускается на сервере GitHub (Ubuntu), а не на твоем Debian
+    runs-on: ubuntu-latest
+
+    steps:
+      # Шаг 1: Скачиваем твой код из репозитория на сервер проверки
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      # Шаг 2: Устанавливаем Python (версия 3.10 или 3.11 - ок)
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.10"
+
+      # Шаг 3: Устанавливаем Ruff и Pytest
+      # Здесь не нужно создавать venv, так как это изолированный сервер
+      - name: Install dependencies
+        run: pip install ruff pytest
+
+      # Шаг 4: Запускаем линтер Ruff
+      # Если он найдет ошибки, шаг упадет (покраснеет)
+      - name: Run Ruff Linter
+        run: ruff check .
+
+      # Шаг 5: Запускаем тесты
+      # Если тесты не пройдут, Pull Request будет заблокирован
+      - name: Run Unit Tests
+        run: pytest
