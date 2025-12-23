@@ -1,0 +1,292 @@
+name: PR Quality Checks
+
+on:
+  pull_request:
+    branches: [ main, master ]
+    types: [ opened, synchronize, reopened, edited ]
+
+env:
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  setup-and-install:
+    name: "1. Setup Environment"
+    runs-on: ubuntu-latest
+    outputs:
+      has-requirements: ${{ steps.check-files.outputs.has-requirements }}
+      has-pyproject: ${{ steps.check-files.outputs.has-pyproject }}
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    
+    - name: Check for configuration files
+      id: check-files
+      run: |
+        echo "Checking project structure..."
+        
+        if [ -f "requirements.txt" ]; then
+          echo "✓ Found requirements.txt"
+          echo "has-requirements=true" >> $GITHUB_OUTPUT
+        else
+          echo "✗ No requirements.txt found"
+          echo "has-requirements=false" >> $GITHUB_OUTPUT
+        fi
+        
+        echo "Project structure:"
+        ls -la
+        
+    - name: Setup Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+        
+    - name: Cache Python dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements*.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+
+  lint-with-ruff:
+    name: "2. Ruff Linting"
+    runs-on: ubuntu-latest
+    needs: setup-and-install
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    
+    - name: Setup Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+    
+    - name: Install Ruff
+      run: |
+        python -m pip install --upgrade pip
+        pip install ruff
+    
+    - name: Run Ruff check
+      id: ruff-check
+      continue-on-error: true
+      run: |
+        echo "# 📋 Ruff Lint Report" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        # Создаем временный файл для вывода
+        TEMP_FILE=$(mktemp)
+        
+        # Запускаем проверку
+        ruff check --output-format=concise . 2>&1 | tee "$TEMP_FILE"
+        RUFF_EXIT_CODE=${PIPESTATUS[0]}
+        
+        echo "Ruff exit code: $RUFF_EXIT_CODE" >> $GITHUB_STEP_SUMMARY
+        
+        # Добавляем вывод в Summary
+        if [ -s "$TEMP_FILE" ]; then
+          echo "## 🔍 Found issues:" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat "$TEMP_FILE" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+        else
+          echo "## ✅ No issues found by Ruff" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # Очистка временного файла
+        rm -f "$TEMP_FILE"
+        
+        # Сохраняем результат
+        if [ $RUFF_EXIT_CODE -eq 0 ]; then
+          echo "RUFF_PASSED=true" >> $GITHUB_OUTPUT
+        else
+          echo "RUFF_PASSED=false" >> $GITHUB_OUTPUT
+        fi
+        
+        # Аннотации для кода
+        echo "Running Ruff with GitHub annotations..."
+        ruff check --output-format=github . || true
+        
+        # Выход с кодом ошибки если нужно
+        if [ $RUFF_EXIT_CODE -ne 0 ]; then
+          echo "Ruff found issues that need fixing"
+          exit $RUFF_EXIT_CODE
+        fi
+    
+    - name: Create lint summary
+      if: always()
+      run: |
+        if [ "${{ steps.ruff-check.outputs.RUFF_PASSED }}" = "false" ]; then
+          echo "## ❌ Ruff Check Failed" >> $GITHUB_STEP_SUMMARY
+          echo "Please fix the linting issues above." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Quick fix command:" >> $GITHUB_STEP_SUMMARY
+          echo '```bash' >> $GITHUB_STEP_SUMMARY
+          echo 'ruff check --fix .' >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+        else
+          echo "## ✅ Ruff Check Passed" >> $GITHUB_STEP_SUMMARY
+        fi
+
+  run-unit-tests:
+    name: "3. Unit Tests"
+    runs-on: ubuntu-latest
+    needs: setup-and-install
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    
+    - name: Setup Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install pytest
+        
+        # Устанавливаем зависимости если есть
+        if [ "${{ needs.setup-and-install.outputs.has-requirements }}" = "true" ]; then
+          echo "Installing from requirements.txt..."
+          pip install -r requirements.txt
+        fi
+        
+        if [ "${{ needs.setup-and-install.outputs.has-pyproject }}" = "true" ]; then
+          echo "Installing from pyproject.toml..."
+          pip install -e .
+        fi
+    
+    - name: Discover and run tests
+      id: run-tests
+      continue-on-error: true
+      run: |
+        echo "# 🧪 Unit Test Report" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        # Ищем тесты
+        echo "Looking for tests..." >> $GITHUB_STEP_SUMMARY
+        
+        # Создаем временный файл для вывода
+        TEST_OUTPUT_FILE=$(mktemp)
+        
+        # Пытаемся найти и запустить тесты разными способами
+        TEST_COMMAND=""
+        
+        if [ -f "pytest.ini" ] || [ -f "pyproject.toml" ] || [ -f "setup.cfg" ]; then
+          echo "Found pytest configuration" >> $GITHUB_STEP_SUMMARY
+          TEST_COMMAND="pytest -v --tb=short --junitxml=test-results.xml"
+        elif [ -d "tests" ]; then
+          echo "Found tests directory" >> $GITHUB_STEP_SUMMARY
+          TEST_COMMAND="pytest tests/ -v --tb=short --junitxml=test-results.xml"
+        elif [ -f "manage.py" ]; then
+          echo "Found Django project" >> $GITHUB_STEP_SUMMARY
+          TEST_COMMAND="python manage.py test --verbosity=2"
+        else
+          # Ищем файлы тестов
+          TEST_FILES=$(find . -name "test_*.py" -o -name "*_test.py" | head -5)
+          if [ ! -z "$TEST_FILES" ]; then
+            echo "Found test files: $TEST_FILES" >> $GITHUB_STEP_SUMMARY
+            TEST_COMMAND="pytest $TEST_FILES -v --tb=short --junitxml=test-results.xml"
+          fi
+        fi
+        
+        if [ -z "$TEST_COMMAND" ]; then
+          echo "## ⚠️ No tests found or configured" >> $GITHUB_STEP_SUMMARY
+          echo "TESTS_PASSED=true" >> $GITHUB_OUTPUT
+          exit 0
+        fi
+        
+        echo "Running: $TEST_COMMAND" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        # Запускаем тесты
+        $TEST_COMMAND 2>&1 | tee "$TEST_OUTPUT_FILE"
+        TEST_EXIT_CODE=${PIPESTATUS[0]}
+        
+        # Добавляем вывод в Summary
+        echo "## Test Output:" >> $GITHUB_STEP_SUMMARY
+        echo '```' >> $GITHUB_STEP_SUMMARY
+        cat "$TEST_OUTPUT_FILE" | tail -100 >> $GITHUB_STEP_SUMMARY
+        echo '```' >> $GITHUB_STEP_SUMMARY
+        
+        # Сохраняем результат
+        if [ $TEST_EXIT_CODE -eq 0 ]; then
+          echo "TESTS_PASSED=true" >> $GITHUB_OUTPUT
+        else
+          echo "TESTS_PASSED=false" >> $GITHUB_OUTPUT
+        fi
+        
+        # Очистка
+        rm -f "$TEST_OUTPUT_FILE"
+        
+        # Выход с кодом ошибки
+        exit $TEST_EXIT_CODE
+    
+    - name: Upload test results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-results
+        path: test-results.xml
+        retention-days: 7
+    
+    - name: Create test summary
+      if: always()
+      run: |
+        if [ "${{ steps.run-tests.outputs.TESTS_PASSED }}" = "false" ]; then
+          echo "## ❌ Unit Tests Failed" >> $GITHUB_STEP_SUMMARY
+          echo "Some tests are failing. Please fix them before merging." >> $GITHUB_STEP_SUMMARY
+        elif [ "${{ steps.run-tests.outputs.TESTS_PASSED }}" = "true" ]; then
+          echo "## ✅ All Tests Passed" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "## ⚠️ Tests not executed" >> $GITHUB_STEP_SUMMARY
+        fi
+
+  final-check:
+    name: "4. Final Decision"
+    runs-on: ubuntu-latest
+    needs: [lint-with-ruff, run-unit-tests]
+    
+    steps:
+    - name: Evaluate all checks
+      run: |
+        echo "# 🎯 Final Check Results" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        RUFF_PASSED="${{ needs.lint-with-ruff.result == 'success' }}"
+        TESTS_PASSED="${{ needs.run-unit-tests.result == 'success' }}"
+        
+        echo "## Summary:" >> $GITHUB_STEP_SUMMARY
+        echo "- Ruff Linting: ${{ needs.lint-with-ruff.result }}" >> $GITHUB_STEP_SUMMARY
+        echo "- Unit Tests: ${{ needs.run-unit-tests.result }}" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        if [ "$RUFF_PASSED" = "true" ] && [ "$TESTS_PASSED" = "true" ]; then
+          echo "## ✅ ALL CHECKS PASSED" >> $GITHUB_STEP_SUMMARY
+          echo "This PR is ready for review!" >> $GITHUB_STEP_SUMMARY
+          exit 0
+        else
+          echo "## ❌ CHECKS FAILED" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ "$RUFF_PASSED" = "false" ]; then
+            echo "### Ruff Issues:" >> $GITHUB_STEP_SUMMARY
+            echo "Please fix linting errors shown above." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          if [ "$TESTS_PASSED" = "false" ]; then
+            echo "### Test Issues:" >> $GITHUB_STEP_SUMMARY
+            echo "Some unit tests are failing. Check the test output above." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          echo "**This PR cannot be merged until all issues are resolved.**" >> $GITHUB_STEP_SUMMARY
+          exit 1
+        fi
