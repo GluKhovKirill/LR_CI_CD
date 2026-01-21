@@ -12,10 +12,8 @@ jobs:
     strategy:
       matrix:
         target:
-          - path: "templates/server/"
-            req_file: "templates/server/requirements.txt"
-          - path: "templates/app/"
-            req_file: "requirements/requirements.txt"
+          - path: "./src"
+            req_file: "requirements.txt"
 
     steps:
       - name: Checkout repository
@@ -45,5 +43,5 @@ jobs:
       - name: Run Ruff Linter on ${{ matrix.target.path }}
         uses: astral-sh/ruff-action@v3
         with:
-          args: "check ${{ matrix.target.path }} --output-format=github --exit-zero"
+          args: "check ${{ matrix.target.path }} --output-format=github "
 
