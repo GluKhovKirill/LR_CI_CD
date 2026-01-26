@@ -15,7 +15,7 @@ jobs:
       - run: pip install ruff
       - run: ruff check .
 
-   unit-tests:
+  unit-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
