@@ -7,7 +7,7 @@ class NotEnoughFuelError(Exception):
 
 
 class Car:
-    def __init__(self, model: str, fuel_capacity: float) -> None: 
+    def __init__(self, model: str, fuel_capacity: float) -> None:
         self._model = model
         self._max_fuel_capacity = fuel_capacity
         self._fuel_in_tank = 0
@@ -15,7 +15,7 @@ class Car:
     def get_current_fuel_level(self) -> float:
         return self._fuel_in_tank
 
-    def refuel_car(self, fuel_quantity: float):
+    def refuel_car(self, fuel_quantity: float) -> None:
         too_much_fuel_msg = "Вы пытаетесь залить слишком много бензина!"
 
         if self._max_fuel_capacity - self._fuel_in_tank < fuel_quantity:
@@ -23,7 +23,7 @@ class Car:
 
         self._fuel_in_tank += fuel_quantity
 
-    def drive(self, distance_km: float):
+    def drive(self, distance_km: float) -> float:
         fuel_burned = 8 * (distance_km / 100)
         not_enough_fuel_msg = "Не доедем же..."
 
