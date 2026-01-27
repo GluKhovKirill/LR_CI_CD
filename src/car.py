@@ -1,4 +1,3 @@
-так будет работать? 
 class TooMuchFuelError(Exception):
     pass
 
